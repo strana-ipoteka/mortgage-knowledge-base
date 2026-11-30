@@ -2,6 +2,7 @@
 import argparse
 import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 
 from memo_formats import CellText, build_section, clean, norm, search_index
@@ -188,9 +189,11 @@ def main():
         print(f'{sid}: {count} записей (было {old_count})')
     hidden = sorted(old_sections.keys() - {section['id'] for section in memo['secs']})
     print('Скрытые разделы:', ', '.join(hidden) or 'нет')
-    changed=memo!=previous
+    previous.pop('updatedAt', None)
+    changed = memo != previous
     print('Изменения:',changed,'Разделов:',len(memo['secs']))
     if changed and args.write:
+        memo['updatedAt'] = datetime.now(timezone.utc).isoformat(timespec='seconds')
         path.write_text(PREFIX+json.dumps(memo,ensure_ascii=False,separators=(',',':'))+';\n')
 
 

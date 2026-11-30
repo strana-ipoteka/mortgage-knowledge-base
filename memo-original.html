@@ -79,6 +79,7 @@ body{font-family:Inter,Montserrat,"Segoe UI",Arial,sans-serif}
 <link rel="stylesheet" href="./site-consistency.css?v=1"><link rel="stylesheet" href="./uoii-reference-style.css?v=3">
 <style>
 .memo-pagehead { position: relative }
+body:has(.memo-return) .memo-pagehead .memo-updated { margin: 6px 0 0; font-size: 13px; color: var(--mu) }
 body:has(.memo-return) .memo-pagehead { margin-bottom: 22px }
 body:has(.memo-return) .memo-pagehead p { margin-bottom: 10px }
 .memo-source { font-size: 14px; font-weight: 600; text-underline-offset: 3px }
@@ -253,6 +254,7 @@ body:has(.memo-return) .compare-table tbody th { position: static; color: var(--
     <h1>Памятка «Банки России 3.0»</h1>
     <p>Найдите условия по программе, банку или ключевому слову.</p>
     <a class="memo-source" id="source" href="https://docs.google.com/spreadsheets/d/1BIwMWMBAB7LR9MbR5qGrIXYbq_LdFshCPz1Q_l-Mqcs/edit?gid=1749938485" target="_blank" rel="noopener">Открыть Google Таблицу</a>
+    <div class="memo-updated" id="memo-updated" hidden>Последнее обновление данных · <time></time> (МСК)</div>
   </div>
   <div class="memo-tools">
     <div class="memo-toolbar" role="search" aria-label="Поиск по памятке">
@@ -275,7 +277,7 @@ body:has(.memo-return) .compare-table tbody th { position: static; color: var(--
   <div id="app"></div>
 </main>
 <script src="./bank-logos.js"></script>
-<script src="./memo-data.js?v=20261127-18"></script>
+<script src="./memo-data.js?v=20261130-3"></script>
 <script>
 const $ = selector => document.querySelector(selector);
 const app = $('#app');
@@ -287,6 +289,16 @@ if (!data) {
   $('.memo-tools').hidden = true;
   $('#status').textContent = 'Памятка не загрузилась. Условия доступны в Google Таблице.';
 } else {
+  const updated = new Date(data.updatedAt);
+  if (Number.isFinite(updated.getTime())) {
+    const label = $('#memo-updated');
+    const time = label.querySelector('time');
+    time.dateTime = data.updatedAt;
+    time.textContent = new Intl.DateTimeFormat('ru-RU', {
+      dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Moscow', hourCycle: 'h23'
+    }).format(updated);
+    label.hidden = false;
+  }
   initMemo(data);
 }
 
