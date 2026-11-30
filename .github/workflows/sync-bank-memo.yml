@@ -9,7 +9,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: [memo-sync-setup]
+    branches: [main, memo-sync-setup]
     paths: ['scripts/**', '.github/workflows/sync-bank-memo.yml']
 
 permissions:
@@ -35,8 +35,12 @@ jobs:
         env:
           GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON }}
         run: python scripts/sync_banks.py --write
+      - name: Проверить доступ к GitHub Pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type
       - name: Обновить данные и пересобрать GitHub Pages
-        if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || inputs.publish == true)
+        if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.publish == true)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

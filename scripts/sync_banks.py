@@ -177,6 +177,17 @@ def main():
     memo=generate(schema,controls,sheets)
     path=ROOT/'memo-data.js'
     previous=json.loads(path.read_text()[len(PREFIX):].strip().removesuffix(';'))
+    old_sections = {section['id']: section for section in previous['secs']}
+    for section in memo['secs']:
+        sid = section['id']
+        old = old_sections.get(sid, {})
+        old_count = old.get('n', sum(len(p['rows']) for p in old.get('programs', [])))
+        count = section.get('n', sum(len(p['rows']) for p in section.get('programs', [])))
+        if old_count and count < old_count * 0.7:
+            raise ValueError(f'{sid}: число записей сократилось с {old_count} до {count}')
+        print(f'{sid}: {count} записей (было {old_count})')
+    hidden = sorted(old_sections.keys() - {section['id'] for section in memo['secs']})
+    print('Скрытые разделы:', ', '.join(hidden) or 'нет')
     changed=memo!=previous
     print('Изменения:',changed,'Разделов:',len(memo['secs']))
     if changed and args.write:
