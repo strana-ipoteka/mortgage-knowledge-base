@@ -198,6 +198,8 @@ body:has(.memo-return) .memo-section .sub { margin: 0 0 16px; line-height: 1.55 
 .general-views button { min-height: 40px; padding: 7px 12px; border: 1px solid var(--ln); border-radius: 9px; background: var(--sf); color: var(--tx); font: inherit; font-weight: 600; cursor: pointer }
 .general-views button[aria-pressed="true"] { background: var(--bb); border-color: var(--bb); color: var(--sf) }
 .general-compare { padding: 12px; border: 1px solid var(--ln); border-radius: 12px; background: var(--sf) }
+.list-condition { margin-bottom: 12px }
+.list-condition label { display: block; max-width: 32rem }
 .compare-help { margin: 0 0 10px; color: var(--mu); font-size: 14px; line-height: 1.5 }
 .compare-banks, .compare-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 8px }
 .compare-options { margin-top: 10px; align-items: end }
@@ -466,10 +468,11 @@ function initMemo({ secs, groups, banks }) {
     return `<span class="answer-word answer-${yes ? 'yes' : 'no'}">${richText(yes ? 'Да' : 'Нет')}</span>${richText(trimmed.slice(answer[0].length))}`;
   }
 
-  function generalComparison(section, general) {
-    const cards = section.items.filter(item => item.t === 'card');
-    const available = cards.filter(item => (!general.group || item.g === general.group)
-      && (!state.banks.size || item.b.some(id => state.banks.has(id))));
+  function conditionKey(text) {
+    return normal(text).replace(/\s+/g, ' ').trim();
+  }
+
+  function generalComparison(section, general, available, labels, bankFields, picker) {
     const bankCounts = new Map();
     for (const { b } of available) bankCounts.set(b[0], (bankCounts.get(b[0]) ?? 0) + 1);
     const byId = new Map(available.map((item, index) => {
@@ -483,19 +486,11 @@ function initMemo({ secs, groups, banks }) {
       general.filterKey = filterKey;
     }
     const selected = general.banks.map(id => byId.get(id)).filter(Boolean);
-    const key = text => normal(text).replace(/\s+/g, ' ').trim();
-    const labels = new Map();
-    const bankFields = new Map(available.map(item => [item, new Map(item.kv.map(entry => {
-      const id = key(entry[0]);
-      if (!labels.has(id)) labels.set(id, entry[0]);
-      return [id, entry];
-    }))]));
-    if (!labels.has(general.condition)) general.condition = '';
     const rows = [...labels].flatMap(([id, label]) => {
       if (general.condition && general.condition !== id) return [];
       const cells = selected.map(item => bankFields.get(item).get(id));
       const queryMatch = matches([section.t, section.d, label, ...selected.map(item => item.n), ...cells.flat()].join(' '));
-      const differences = new Set(cells.map(entry => key(entry?.[1]) + '\n' + key(entry?.[2]))).size > 1;
+      const differences = new Set(cells.map(entry => conditionKey(entry?.[1]) + '\n' + conditionKey(entry?.[2]))).size > 1;
       return queryMatch && (!general.differences || selected.length < 2 || differences) ? [{ label, cells }] : [];
     });
     const bankOptions = general.banks.map((id, index) => `<label for="compare-bank-${index}">Банк ${index + 1}
@@ -503,8 +498,6 @@ function initMemo({ secs, groups, banks }) {
         <option value="">Выберите банк</option>${[...byId].map(([key, item]) =>
           `<option value="${esc(key)}"${id === key ? ' selected' : general.banks.includes(key) ? ' disabled' : ''}>${esc(item.n)}</option>`
         ).join('')}</select></label>`).join('');
-    const conditionOptions = [...labels].map(([id, label]) =>
-      `<option value="${esc(id)}"${general.condition === id ? ' selected' : ''}>${esc(label.replace(/\s+/g, ' '))}</option>`).join('');
     const cell = (entry, label) => {
       const [, text, note] = entry ?? [];
       return (text && !isEmpty(text) ? generalValue(text) : '<span class="compare-missing">Не указано</span>') + cellNote(note, label);
@@ -521,8 +514,7 @@ function initMemo({ secs, groups, banks }) {
         <div class="loyalty-rows compare-rows">${compact}</div>`
       : `<p class="empty">${!selected.length ? 'Выберите банки для сравнения.' : 'Нет условий, подходящих под выбранные фильтры.'}</p>`;
     return `<div class="general-compare"><p class="compare-help">Выберите банки — условия и примечания отобразятся рядом для сравнения.</p><div class="compare-banks">${bankOptions}</div>
-      <div class="compare-options"><label for="compare-condition">Условие<select id="compare-condition">
-        <option value="">Все условия</option>${conditionOptions}</select></label>
+      <div class="compare-options">${picker}
         <label class="compare-differences"><input id="compare-differences" type="checkbox"
           ${general.differences ? 'checked' : ''} ${selected.length < 2 ? 'disabled' : ''}> Только различия</label></div>
       ${comparison}</div>`;
@@ -550,9 +542,28 @@ function initMemo({ secs, groups, banks }) {
       ? item.g === general.group : !groups.includes(item.x) || item.x === general.group && item.note) : result.items;
     const tabs = [['list', 'По банкам'], ['compare', 'Сравнить банки']].map(([id, label]) =>
       `<button type="button" id="general-${id}" data-general-view="${id}" aria-pressed="${general.view === id}">${label}</button>`).join('');
-    const content = general.view === 'compare' ? generalComparison(section, general) : items.length
-      ? `<div class="cards">${items.map(item => card(item, { renderValue: generalValue })).join('')}</div>`
-      : '<p class="empty">Попробуйте изменить поиск или фильтр по банкам.</p>';
+    const cards = section.items.filter(item => item.t === 'card');
+    const available = cards.filter(item => (!general.group || item.g === general.group)
+      && (!state.banks.size || item.b.some(id => state.banks.has(id))));
+    const labels = new Map();
+    const bankFields = new Map(available.map(item => [item, new Map(item.kv.map(entry => {
+      const id = conditionKey(entry[0]);
+      if (!labels.has(id)) labels.set(id, entry[0]);
+      return [id, entry];
+    }))]));
+    if (!labels.has(general.condition)) general.condition = '';
+    const conditionOptions = [...labels].map(([id, label]) =>
+      `<option value="${esc(id)}"${general.condition === id ? ' selected' : ''}>${esc(label.replace(/\s+/g, ' '))}</option>`).join('');
+    const picker = `<label for="compare-condition">Условие<select id="compare-condition">
+        <option value="">Все условия</option>${conditionOptions}</select></label>`;
+    const visibleItems = general.condition ? items.filter(item => item.t === 'card').map(item => {
+      const entries = item.kv.filter(entry => conditionKey(entry[0]) === general.condition);
+      return { ...item, kv: entries.length ? entries : [[labels.get(general.condition), 'Не указано']], more: [] };
+    }) : items;
+    const listPicker = '<div class="general-compare list-condition">' + picker + '</div>';
+    const content = general.view === 'compare' ? generalComparison(section, general, available, labels, bankFields, picker) : listPicker + (visibleItems.length
+      ? `<div class="cards">${visibleItems.map(item => card(item, { renderValue: generalValue })).join('')}</div>`
+      : '<p class="empty">Попробуйте изменить поиск или фильтр по банкам.</p>');
     return `${propertyPicker}<div class="general-views" role="group" aria-label="Вид условий">${tabs}</div>${content}`;
   }
 
