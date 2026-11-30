@@ -108,7 +108,8 @@ body:has(.memo-return) .memo-pagehead p { margin-bottom: 10px }
 .memo-section-nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 18px }
 .memo-section-nav label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 14px }
 .memo-section-nav select { max-width: 100%; min-height: 42px; padding: 0 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--tx); font: inherit }
-.memo-section .sub { margin-bottom: 16px }
+body:has(.memo-return) .memo-section h2.sh { margin: 14px 0 8px; line-height: 1.25 }
+body:has(.memo-return) .memo-section .sub { margin: 0 0 16px; line-height: 1.55 }
 .memo-more { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px }
 .memo-section dt { font-size: 13px }
 .memo-card-details { margin: 10px 0 0; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 8px 0 0 }
@@ -197,6 +198,7 @@ body:has(.memo-return) .memo-pagehead p { margin-bottom: 10px }
 .general-views button { min-height: 40px; padding: 7px 12px; border: 1px solid var(--ln); border-radius: 9px; background: var(--sf); color: var(--tx); font: inherit; font-weight: 600; cursor: pointer }
 .general-views button[aria-pressed="true"] { background: var(--bb); border-color: var(--bb); color: var(--sf) }
 .general-compare { padding: 12px; border: 1px solid var(--ln); border-radius: 12px; background: var(--sf) }
+.compare-help { margin: 0 0 10px; color: var(--mu); font-size: 14px; line-height: 1.5 }
 .compare-banks, .compare-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 145px), 1fr)); gap: 8px }
 .compare-options { margin-top: 10px; align-items: end }
 .property-label { display: block; margin-bottom: 5px; color: var(--mu); font-size: 14px; font-weight: 600 }
@@ -518,7 +520,7 @@ function initMemo({ secs, groups, banks }) {
           <table><thead><tr><th scope="col">Условие</th>${head}</tr></thead><tbody>${tableRows}</tbody></table></div>
         <div class="loyalty-rows compare-rows">${compact}</div>`
       : `<p class="empty">${!selected.length ? 'Выберите банки для сравнения.' : 'Нет условий, подходящих под выбранные фильтры.'}</p>`;
-    return `<div class="general-compare"><div class="compare-banks">${bankOptions}</div>
+    return `<div class="general-compare"><p class="compare-help">Выберите банки — условия и примечания отобразятся рядом для сравнения.</p><div class="compare-banks">${bankOptions}</div>
       <div class="compare-options"><label for="compare-condition">Условие<select id="compare-condition">
         <option value="">Все условия</option>${conditionOptions}</select></label>
         <label class="compare-differences"><input id="compare-differences" type="checkbox"
