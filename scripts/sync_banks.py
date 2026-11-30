@@ -1,257 +1,198 @@
-#!/usr/bin/env python3
-"""Synchronize bank memo data from Google Sheets without changing its original UI.
-
-Requires GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON repository secret.
-Uses formatted values, preserves original section order, filters and UI schema.
-Ambiguous rows are preserved, and diagnostics are emitted in the Actions log.
-"""
-import difflib
+"""Generate the public memo from the two private Google Sheets."""
+import argparse
 import json
 import os
-import re
-import sys
 from pathlib import Path
-import requests
-from google.oauth2 import service_account
-from google.auth.transport.requests import Request
 
-SHEET_ID = "1BIwMWMBAB7LR9MbR5qGrIXYbq_LdFshCPz1Q_l-Mqcs"
-DATA_FILE = Path(__file__).resolve().parent.parent / "memo-data.js"
-MAPPING = {
-    "s0": "Общие условия",
-    "s1": "Стандартная ипотека",
-    "s2": "Семейная Ипотека",
-    "s3": "Семейная(условия с 01.10.2026)",
-    "s4": "IT Ипотека",
-    "s5": "КОМБО ИПОТЕКА",
-    "s6": "Военная ипотека",
-    "s7": "Ипотека траншами",
-    "s8": "Коммерция/Кладовки/Машино-место",
-    "s9": "Субсидия(Стандарт, IT)",
-    "s10": "Субсидия СИ(Москва, МО)",
-    "s11": "Субсидия СИ(Регионы)",
-    "s12": "Матрицы субсидирования",
-    "s14": "Совкомбанк Сниженый платеж/Поэтап-е снижение ставк",
-    "s15": "СТАВКИ",
-    "s17": "Переход с рассрочки на ипотеку",
-    "s16": "МАТ КАП",
-    "s19": "Аккредитация/Договоры Субсидирования",
-    "s21": "Контакты банков",
-    "s13": "Сбер.ПЛ 01.10.2026",
-    "s18": "Для Брокера!",
-    "s20": "БКИ",
-}
-PREFIX = "window.MEMO_DATA="
-EXCLUDED_DEFAULT = {"s21"}  # public repository: contains named bank contacts
+from memo_formats import CellText, build_section, clean, norm, search_index
 
-def norm(s):
-    return re.sub(r"[^а-яa-z0-9]+", "", str(s or "").casefold().replace("ё", "е"))
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = '1BIwMWMBAB7LR9MbR5qGrIXYbq_LdFshCPz1Q_l-Mqcs'
+CONTROL = '14YwnO6gXtAm_mkWdV194QLJ51ajP3e9jC3L-1NQDR9s'
+TABS = ['Разделы памятки', 'Банки и карточки', 'Условия по банкам', 'Строки таблиц']
+BLOCKED = {'s16', 's17', 's19', 's21'}
+PREFIX = 'window.MEMO_DATA='
 
-def value(row, i):
-    return str(row[i] if i < len(row) and row[i] is not None else "").strip()
 
-def fit(a, b):
-    return difflib.SequenceMatcher(None, norm(a), norm(b)).ratio()
+class Sheet:
+    def __init__(self, raw):
+        grid = raw['data'][0]
+        self.rows = [row.get('values', []) for row in grid.get('rowData', [])]
+        while self.rows and not any(c.get('formattedValue') or c.get('note') for c in self.rows[-1]):
+            self.rows.pop()
+        self.last = len(self.rows)
+        self.width = max((max((i for i,c in enumerate(row,1) if c.get('formattedValue') or c.get('note')), default=0) for row in self.rows), default=0)
+        self.hidden_rows = {i for i,m in enumerate(grid.get('rowMetadata', []),1) if m.get('hiddenByUser')}
+        self.hidden_cols = {i for i,m in enumerate(grid.get('columnMetadata', []),1) if m.get('hiddenByUser')}
+        self.inherit = {}
+        for merge in raw.get('merges', []):
+            col = merge.get('startColumnIndex',0)+1
+            if merge['endColumnIndex'] == col:
+                first = merge.get('startRowIndex',0)+1
+                for r in range(first+1,merge['endRowIndex']+1):
+                    self.inherit[r,col] = first
 
-def canon(bank):
-    n = norm(bank)
-    common = {
-        "сбер": "сбер", "сбербанк": "сбер",
-        "домрф": "домрф", "банкдомрф": "домрф",
-        "альфа": "альфа", "альфабанк": "альфа",
-        "промсвязь": "промсвязьбанк", "псб": "промсвязьбанк",
-        "металлинвест": "металлинвестбанк", "металлинвестбанк": "металлинвестбанк",
-        "совкомбанк": "совкомбанк", "мкб": "мкб",
-        "банквтб": "втб", "втб": "втб",
-        "уралфд": "уралфд", "уралфдмосквамоекб": "уралфд",
-        "санктпетербург": "санктпетербург", "банксaнктпетербург": "санктпетербург",
-    }
-    return common.get(n, n)
+    def cell(self, row, col, *, inherit=False):
+        if inherit:
+            row = self.inherit.get((row,col),row)
+        values = self.rows[row-1] if 0 < row <= self.last else []
+        c = values[col-1] if col <= len(values) else {}
+        text = clean(c.get('formattedValue'))
+        links = [c.get('hyperlink')] + [r.get('format',{}).get('link',{}).get('uri') for r in c.get('textFormatRuns', [])]
+        for url in dict.fromkeys(links):
+            if url and url.startswith(('http://','https://')) and url not in text:
+                text = url if text.startswith(('extension://','chrome-extension://')) else '\n'.join(filter(None,[text,url]))
+        return CellText(text, clean(c.get('note')))
 
-def find_header(rows):
-    for idx, r in enumerate(rows[:25]):
-        if norm(value(r, 0)) in {"банк", "банки", "банкидом", "банкнаименование"}:
-            return idx
-    return None
+    def visible_columns(self):
+        return [c for c in range(1,self.width+1) if c not in self.hidden_cols]
 
-def source_row_for(card, rows, header_idx, used):
-    wanted = canon(card.get("n", ""))
-    matches = []
-    for i in range(header_idx + 1, len(rows)):
-        if i in used:
-            continue
-        name = canon(value(rows[i], 0))
-        if not name:
-            continue
-        if name == wanted:
-            matches.append(i)
-        elif wanted and (wanted in name or name in wanted) and min(len(wanted), len(name)) > 3:
-            matches.append(i)
-    if len(matches) == 1:
-        return matches[0]
-    if len(matches) > 1:
-        return matches[0]  # repeated group labels: match in original card sequence
-    return None
+    def visible_rows(self, first=1, last=None):
+        return [r for r in range(first,(self.last if last is None else last)+1) if r not in self.hidden_rows]
 
-def match_column(label, headers):
-    n = norm(label.split("·")[-1])
-    if not n:
-        return None
-    matches = [i for i, h in enumerate(headers) if i > 0 and norm(h) == n]
-    if len(matches) == 1:
-        return matches[0]
-    scored = [(fit(n, h), i) for i, h in enumerate(headers) if i > 0 and norm(h)]
-    if scored:
-        score, index = max(scored)
-        if score >= 0.89 and sum(x[0] >= score - 0.02 for x in scored) == 1:
-            return index
-    return None
+    def values(self, row, columns=None, *, inherit=False):
+        return [self.cell(row,c,inherit=inherit) for c in columns or self.visible_columns()]
 
-def refresh_cards(section, rows):
-    header_idx = find_header(rows)
-    if header_idx is None:
-        return (0, 0, "No unique BANK header; left unchanged")
-    header = rows[header_idx]
-    used = set()
-    changed = 0
-    matched = 0
-    for card in section.get("items", []):
-        if card.get("t") != "card":
-            continue
-        i = source_row_for(card, rows, header_idx, used)
-        if i is None:
-            continue
-        used.add(i)
-        matched += 1
-        row = rows[i]
-        for kv in card.get("kv", []):
-            if not isinstance(kv, list) or len(kv) < 2:
-                continue
-            j = match_column(kv[0], header)
-            if j is None:
-                continue
-            nv = value(row, j)
-            if nv and nv != kv[1]:
-                kv[1] = nv
-                changed += 1
-    for card in section.get("items", []):
-        if card.get("t") == "card":
-            card["s"] = (card.get("n", "") + " " + " ".join(str(z) for kv in card.get("kv", []) for z in kv)).casefold()
-    return changed, matched, f"Matched {matched} cards; {changed} updated fields"
 
-def refresh_table(section, rows):
-    old = section.get("rows", [])
-    if not old or not rows:
-        return (0, 0, "No source rows")
-    # Find the source row corresponding to the first currently displayed data row.
-    # Never shift data if the match is ambiguous.
-    def similarity(left, right):
-        sample = [(a, b) for a, b in zip(left, right) if norm(a) and norm(b)]
-        return sum(fit(a, b) for a, b in sample[:15]) / max(len(sample[:15]), 1)
-    candidates = [(similarity(old[0].get("c", []), r), i) for i, r in enumerate(rows[:35])]
-    best, start = max(candidates)
-    if best < 0.52:
-        return (0, 0, f"Unsafe table offset (match {best:.2f}); left unchanged")
-    changed = 0
-    count = 0
-    for i, rec in enumerate(old):
-        if start + i >= len(rows):
-            break
-        row = rows[start+i]
-        # Keep the source table's original width and formatting metadata.
-        original = rec.get("c", [])
-        cells = [value(row, j) for j in range(len(original))]
-        if any(cells):
-            rec["c"] = cells
-            count += 1
-            if cells != original:
-                changed += 1
-    return changed, count, f"Table offset {start+1}, {count} rows refreshed"
+def enabled(value):
+    if value not in ('ДА','НЕТ'):
+        raise ValueError('Неизвестная настройка видимости')
+    return value == 'ДА'
 
-def refresh_rates(section, rows):
-    # 'СТАВКИ' uses horizontal bank blocks; original layout is not row-oriented.
-    changed = 0
-    done = 0
-    if not rows: return (0, 0, "No rate data")
-    for card in section.get("items", []):
-        if card.get("t") != "card":
-            continue
-        name = canon(card.get("n", ""))
-        heading = None
-        for r in rows[:4]:
-            for j, val in enumerate(r):
-                if name and canon(val) == name:
-                    heading = j
-                    break
-            if heading is not None: break
-        if heading is None: continue
-        done += 1
-        ratepairs = [(value(r, heading), value(r, heading+1)) for r in rows[1:] if value(r, heading)]
-        for pair in card.get("kv", []):
-            if len(pair) < 2: continue
-            for label, rate in ratepairs:
-                if fit(pair[0], "ПВ от "+label) >= 0.78 or norm(pair[0]) == norm(label):
-                    if rate and pair[1] != rate:
-                        pair[1] = rate
-                        changed += 1
-                    break
-    return (changed, done, f"Updated {changed} rates across {done} bank blocks")
 
-def read_sheets():
-    secret = os.environ.get("GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON")
-    if not secret:
-        raise SystemExit("Set repository secret GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON; see SYNC_SETUP.md")
-    credentials = service_account.Credentials.from_service_account_info(
-        json.loads(secret), scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"]
-    )
-    credentials.refresh(Request())
-    token = credentials.token
-    session = requests.Session()
-    session.headers["Authorization"] = f"Bearer {token}"
-    ranges = [f"'{name.replace(chr(39), chr(39)*2)}'!A1:AR1100" for name in set(MAPPING.values())]
+def read_inputs(schema):
+    from google.oauth2.service_account import Credentials
+    from google.auth.transport.requests import AuthorizedSession
+    creds = Credentials.from_service_account_info(json.loads(os.environ['GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON']),
+            scopes=['https://www.googleapis.com/auth/spreadsheets.readonly'])
+    session = AuthorizedSession(creds)
+    def get(sheet, endpoint='', **params):
+        response = session.get('https://sheets.googleapis.com/v4/spreadsheets/'+sheet+endpoint,params=params,timeout=90)
+        response.raise_for_status()
+        return response.json()
+    cfg = get(CONTROL,'/values:batchGet',ranges=["'"+name+"'!A:H" for name in TABS])
+    controls = [block['values'] for block in cfg['valueRanges']]
+    meta = get(SOURCE,fields='sheets(properties(sheetId,title))')
+    titles = {s['properties']['sheetId']:s['properties']['title'] for s in meta['sheets']}
+    active = {r[0] for r in controls[0][1:] if r and enabled(r[2])}
     result = {}
-    for name, rg in zip(set(MAPPING.values()), ranges):
-        response = session.get(f"https://sheets.googleapis.com/v4/spreadsheets/{SHEET_ID}/values/{requests.utils.quote(rg, safe='')}",params={"valueRenderOption":"FORMATTED_VALUE"},timeout=90)
-        if response.status_code != 200:
-            raise RuntimeError(f"Unable to read tab {name}: HTTP {response.status_code} — {response.text[:200]}")
-        result[name] = response.json().get("values", [])
-    return result
+    for section in schema['secs']:
+        if section['id'] not in active:
+            continue
+        title = titles[section['gid']].replace("'","''")
+        fields = 'sheets(merges,data(rowMetadata(hiddenByUser),columnMetadata(hiddenByUser),rowData(values(formattedValue,note,hyperlink,textFormatRuns(format(link))))))'
+        result[section['id']] = Sheet(get(SOURCE,ranges="'"+title+"'",fields=fields)['sheets'][0])
+    return controls,result
+
+
+def find_record(records, text, number, label):
+    exact = [i for i,r in enumerate(records) if norm(label(r)) == norm(text)]
+    if len(exact) == 1:
+        return exact[0]
+    index = int(number)-1
+    if index in exact:
+        return index
+    raise ValueError('Правило видимости не удалось однозначно сопоставить: '+str(number))
+
+
+def apply_rules(section, controls):
+    sid = section['id']
+    if section['kind'] == 'cards':
+        items = section['items']
+        cards = [i for i in items if i['t']=='card']
+        hidden = set()
+        for r in controls[1][1:]:
+            if r and r[0]==sid and not enabled(r[4]):
+                hidden.add(id(cards[find_record(cards,r[3],r[2],lambda c:c['n'])]))
+        for r in controls[2][1:]:
+            if not r or r[0]!=sid:
+                continue
+            override = r[7] if len(r)>7 else ''
+            if enabled(r[6]) and not override:
+                continue
+            item = cards[find_record(cards,r[3],r[2],lambda c:c['n'])]
+            if id(item) in hidden:
+                continue
+            label = r[4].split('·')[-1]
+            blocks = [item['kv'], *item['more']]
+            found = [(b,i) for b in blocks for i,e in enumerate(b) if e and norm(e[0])==norm(label)]
+            if len(found)!=1:
+                raise ValueError(f'{sid}: неоднозначное поле {r[5]}')
+            block,i = found[0]
+            if override:
+                block[i] = [block[i][0],override,*block[i][2:]]
+            if not enabled(r[6]):
+                block[i] = None
+        for item in cards:
+            if 'kb' in item:
+                item['kb'] = [v for e,v in zip(item['kv'],item['kb']) if e]
+            item['kv'] = list(filter(None,item['kv']))
+            item['more'] = [list(filter(None,b)) for b in item['more']]
+            item['s'] = search_index(item)
+        section['items'] = [i for i in items if id(i) not in hidden]
+        section['n'] = len(cards)-len(hidden)
+        section['banks'] = sorted({bank for i in section['items'] for bank in i.get('b',[])})
+    elif section['kind']=='table':
+        rows = section['rows']
+        hidden = set()
+        for r in controls[3][1:]:
+            if r and r[0]==sid and not enabled(r[4]):
+                hidden.add(find_record(rows,r[3],r[2],lambda row: next((v for v in row['c'] if v),'')))
+        section['rows'] = [row for i,row in enumerate(rows) if i not in hidden]
+        section['n'] = sum(not row.get('sub') and not row.get('span') for row in section['rows'])
+
+
+def generate(schema,controls,sheets):
+    for table,expected in zip(controls,['Показывать']*4):
+        if not table or expected not in table[0] or len(table)<2:
+            raise ValueError('Не удалось прочитать настройки')
+    registry = {s['id']:s for s in schema['secs']}
+    sections,seen = [],set()
+    for r in controls[0][1:]:
+        if not r: continue
+        sid = r[0]
+        if sid in seen: raise ValueError('Повтор ID '+sid)
+        seen.add(sid)
+        if not enabled(r[2]) or sid in BLOCKED: continue
+        if sid not in registry: raise ValueError('Неизвестный формат раздела '+sid)
+        s = dict(registry[sid])
+        del s['gid']
+        s.update(t=r[1],o=int(r[3]),g=int(r[4]))
+        if not sheets[sid].last: raise ValueError('Пустой источник '+sid)
+        build_section(s,sheets[sid])
+        apply_rules(s,controls)
+        if not (s.get('n') or s.get('programs')): raise ValueError('Пустой раздел '+sid)
+        sections.append(s)
+    if not registry.keys() <= seen or not sections:
+        raise ValueError('Пропали строки настройки разделов')
+    return {**schema,'secs':sorted(sections,key=lambda s:s['o']),'checks':[]}
+
 
 def main():
-    if not DATA_FILE.exists():
-        raise SystemExit(f"Missing {DATA_FILE}")
-    raw = DATA_FILE.read_text(encoding="utf-8")
-    if not raw.startswith(PREFIX):
-        raise SystemExit("Unexpected memo-data.js format")
-    data = json.loads(raw[len(PREFIX):].rstrip().rstrip(";"))
-    source = read_sheets()
-    updates = 0
-    untouched = []
-    for section in data["secs"]:
-        sid = section["id"]
-        if sid in EXCLUDED_DEFAULT and os.environ.get("SYNC_CONTACTS") != "true":
-            print(f"{sid} {section['t']}: skipped (contains personal contacts)")
-            continue
-        rows = source[MAPPING[sid]]
-        if sid == "s15":
-            changed, count, diagnostic = refresh_rates(section, rows)
-        elif section["kind"] == "table":
-            changed, count, diagnostic = refresh_table(section, rows)
-        else:
-            changed, count, diagnostic = refresh_cards(section, rows)
-        updates += changed
-        print(f"{sid} {section['t']}: {diagnostic}")
-        if count == 0:
-            untouched.append(sid)
-    if untouched:
-        print("WARNING: no records matched in: " + ", ".join(untouched), file=sys.stderr)
-    if untouched and os.environ.get("STRICT_SYNC") == "true":
-        raise SystemExit("Strict mode: some sections could not be refreshed. Existing site data preserved.")
-    if os.environ.get("DRY_RUN", "true").lower() == "true":
-        print(f"DRY RUN: {updates} updated cells/rows would be applied. No files changed.")
-        return
-    if updates:
-        DATA_FILE.write_text(PREFIX+json.dumps(data, ensure_ascii=False, separators=(",",":"))+";\n",encoding="utf-8")
-    print(f"Synchronization finished: {updates} updated cells/rows.")
-if __name__ == "__main__":
+    parser=argparse.ArgumentParser()
+    parser.add_argument('--write',action='store_true')
+    args=parser.parse_args()
+    schema=json.loads((ROOT/'scripts/memo-schema.json').read_text())
+    controls,sheets=read_inputs(schema)
+    memo=generate(schema,controls,sheets)
+    path=ROOT/'memo-data.js'
+    previous=json.loads(path.read_text()[len(PREFIX):].strip().removesuffix(';'))
+    old_sections = {section['id']: section for section in previous['secs']}
+    for section in memo['secs']:
+        sid = section['id']
+        old = old_sections.get(sid, {})
+        old_count = old.get('n', sum(len(p['rows']) for p in old.get('programs', [])))
+        count = section.get('n', sum(len(p['rows']) for p in section.get('programs', [])))
+        if old_count and count < old_count * 0.7:
+            raise ValueError(f'{sid}: число записей сократилось с {old_count} до {count}')
+        print(f'{sid}: {count} записей (было {old_count})')
+    hidden = sorted(old_sections.keys() - {section['id'] for section in memo['secs']})
+    print('Скрытые разделы:', ', '.join(hidden) or 'нет')
+    changed=memo!=previous
+    print('Изменения:',changed,'Разделов:',len(memo['secs']))
+    if changed and args.write:
+        path.write_text(PREFIX+json.dumps(memo,ensure_ascii=False,separators=(',',':'))+';\n')
+
+
+if __name__=='__main__':
     main()
