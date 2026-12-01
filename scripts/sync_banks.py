@@ -189,6 +189,7 @@ def main():
         print(f'{sid}: {count} записей (было {old_count})')
     hidden = sorted(old_sections.keys() - {section['id'] for section in memo['secs']})
     print('Скрытые разделы:', ', '.join(hidden) or 'нет')
+    # Publication time is metadata, so it must not trigger another deployment.
     previous.pop('updatedAt', None)
     changed = memo != previous
     print('Изменения:',changed,'Разделов:',len(memo['secs']))
