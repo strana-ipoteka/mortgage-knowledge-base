@@ -3,7 +3,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Памятка «Банки России 3.0»</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&subset=cyrillic&display=swap">
-<link rel="preload" href="./memo-data.js?v=20261130-3" as="script">
+<link rel="preload" href="./memo-data.js?v=20261201-2" as="script">
 <script src="./site-theme.js?v=5"></script>
 <style>
 :root{--bg:#f3f4f8;--sf:#fff;--tx:#29303e;--mu:#6b7285;--bb:#951b81;--bl:#f5e9f3;--bm:#e0c6db;--fu:#c7017f;--fl:#fde6f2;--ln:#e3e5ed;--thb:#951b81;--gr:linear-gradient(120deg,#831f82,#c7017f 60%,#e30613);--sh:0 2px 10px rgba(41,48,62,.08);box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
@@ -278,7 +278,7 @@ body:has(.memo-return) .compare-table tbody th { position: static; color: var(--
   <div id="app"></div>
 </main>
 <script src="./bank-logos.js"></script>
-<script src="./memo-data.js?v=20261130-3"></script>
+<script src="./memo-data.js?v=20261201-2"></script>
 <script>
 const $ = selector => document.querySelector(selector);
 const app = $('#app');
@@ -459,6 +459,15 @@ function initMemo({ secs, groups, banks }) {
 
   function card(item, { renderValue = value } = {}) {
     if (item.t === 'note') return `<div class="note${item.h ? ' h' : ''}">${richText(item.x)}${cellNote(item.note)}</div>`;
+    if (item.matrixPaused) {
+      const name = item.n.replace(/(?:^|\s)на\s+стопе\s*[.!]?$/iu, '').trim();
+      const previous = item.kv.filter(([label]) => label !== 'Статус субсидирования');
+      return `<article class="card"><h3>${bankLabel(name, item.b[0])}</h3>
+        <span class="pill s">На стопе</span> Субсидирование приостановлено
+        ${cellNote(item.note, name)}
+        ${previous.length ? `<details class="memo-card-details"${terms.length ? ' open' : ''}><summary>Предыдущая матрица</summary>${fields(previous)}</details>` : ''}
+      </article>`;
+    }
     const limit = !terms.length && item.kv.length > 7 ? 4 : item.kv.length;
     const extras = item.kv.slice(limit);
     const extraFields = extras.length ? fields(extras, Boolean(item.kb), renderValue) : '';
