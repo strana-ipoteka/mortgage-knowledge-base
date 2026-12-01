@@ -130,12 +130,17 @@ app.innerHTML='<h1>База знаний отдела ипотеки</h1><p clas
 const input=document.getElementById('main-search');input.value=homeQuery;input.addEventListener('input',e=>{homeQuery=e.target.value;renderSections()});renderSections();
 }
 let homeQuery='';
+const mobileMemo = window.matchMedia('(max-width: 760px), (pointer: coarse)');
+function sectionHref(section) {
+ if(section.id==='banks-memo' && mobileMemo.matches)return './memo-original.html?v=20261201-1';
+ return section.internal||section.url.startsWith('./')?'#'+section.id:esc(section.url);
+}
 function renderSections(){
 const term=homeQuery.trim().toLocaleLowerCase('ru');
 const matchingFaq=term&&FAQ.some(t=>t.topic.toLocaleLowerCase('ru').includes(term)||t.qa.some(x=>(x.q+' '+x.a).toLocaleLowerCase('ru').includes(term)));
 const items=SECTIONS.filter(s=>!term||(s.title+' '+s.desc).toLocaleLowerCase('ru').includes(term)||(s.id==='faq'&&matchingFaq));
 document.getElementById('main-search-count').textContent=term?'Найдено разделов: '+items.length:'Все разделы: '+SECTIONS.length;
-document.getElementById('section-grid').innerHTML=items.length?items.map(s=>s.pending?'<div class="card off"><b>'+esc(s.title)+'</b><small>'+esc(s.desc)+'</small><span class="pill">В подготовке</span></div>':'<a class="card" href="'+(s.internal||s.url.startsWith('./')?'#'+s.id:esc(s.url))+'"'+(s.internal||s.url.startsWith('./')?'':' target="_blank" rel="noopener noreferrer"')+'><b>'+esc(s.title)+'</b><small>'+esc(s.desc)+'</small></a>').join(''):'<div class="empty">По вашему запросу ничего не найдено. Попробуйте другое слово.</div>';
+document.getElementById('section-grid').innerHTML=items.length?items.map(s=>s.pending?'<div class="card off"><b>'+esc(s.title)+'</b><small>'+esc(s.desc)+'</small><span class="pill">В подготовке</span></div>':'<a class="card" href="'+sectionHref(s)+'"'+(s.internal||s.url.startsWith('./')?'':' target="_blank" rel="noopener noreferrer"')+'><b>'+esc(s.title)+'</b><small>'+esc(s.desc)+'</small></a>').join(''):'<div class="empty">По вашему запросу ничего не найдено. Попробуйте другое слово.</div>';
 }
 function layout(title,body){app.innerHTML='<a class="back" href="#home">← Назад к разделам</a><p class="crumbs">Отдел ипотеки / '+esc(title)+'</p><h1>'+esc(title)+'</h1><div class="rule"></div>'+body}
 function faq(){
@@ -261,6 +266,10 @@ function route(){
  const id=decodeURIComponent(location.hash.slice(1)||'home');
  const section=SECTIONS.find(item=>item.id===id);
  if(embeddedResizeObserver){embeddedResizeObserver.disconnect();embeddedResizeObserver=null;}
+ if(section?.id==='banks-memo' && mobileMemo.matches){
+  location.replace(sectionHref(section));
+  return;
+ }
  if(section&&section.url&&section.url.startsWith('./'))embeddedSection(section);
  else if(id==='home')home();
  else if(id==='faq')faq();
