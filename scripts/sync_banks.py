@@ -193,6 +193,8 @@ def main():
     previous.pop('updatedAt', None)
     changed = memo != previous
     print('Изменения:',changed,'Разделов:',len(memo['secs']))
+    if not changed:
+        print('Обе таблицы проверены. Данные на сайте не требуют обновления.')
     if changed and args.write:
         memo['updatedAt'] = datetime.now(timezone.utc).isoformat(timespec='seconds')
         path.write_text(PREFIX+json.dumps(memo,ensure_ascii=False,separators=(',',':'))+';\n')
