@@ -193,6 +193,12 @@ def main():
     previous.pop('updatedAt', None)
     changed = memo != previous
     print('Изменения:',changed,'Разделов:',len(memo['secs']))
+    changed_sections = [
+        section['id'] for section in memo['secs']
+        if section != old_sections.get(section['id'])
+    ]
+    if changed_sections:
+        print('Обновлённые разделы:', ', '.join(changed_sections))
     if not changed:
         print('Обе таблицы проверены. Данные на сайте не требуют обновления.')
     if changed and args.write:
