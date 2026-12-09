@@ -2,6 +2,7 @@ name: Синхронизация памятки
 on:
   schedule:
     - cron: '17 * * * *'
+    - cron: '47 * * * *'
   workflow_dispatch:
     inputs:
       publish:
@@ -25,22 +26,53 @@ jobs:
     permissions:
       contents: write
       pages: write
+      actions: read
     steps:
+      - name: Проверить, нужен ли резервный запуск
+        id: backup
+        if: github.event_name == 'schedule' && github.event.schedule == '47 * * * *'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          since=$(date -u -d '45 minutes ago' +%FT%TZ)
+          api="repos/$GITHUB_REPOSITORY/actions"
+          runs=$(gh api --method GET "$api/workflows/sync-bank-memo.yml/runs" \
+            -f branch=main -f status=success -f "created=>=$since" \
+            --jq '.workflow_runs[] | select(.event != "workflow_dispatch") | .id') || exit 0
+          for run in $runs; do
+            completed=$(gh api "$api/runs/$run/jobs" --jq \
+              '[.jobs[].steps[] | select(.name == "Обновить данные и пересобрать GitHub Pages" and .conclusion == "success")] | length') || continue
+            if [ "$completed" -gt 0 ]; then
+              published=$(gh api "repos/$GITHUB_REPOSITORY/pages/builds/latest" --jq \
+                'select(.status=="built") | .commit') || exit 0
+              head=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha) || exit 0
+              if [ -n "$published" ] && [ "$published" = "$head" ]; then
+                echo 'skip=true' >> "$GITHUB_OUTPUT"
+                echo 'Недавняя синхронизация уже опубликована.'
+                break
+              fi
+            fi
+          done
       - uses: actions/checkout@v4
+        if: steps.backup.outputs.skip != 'true'
       - uses: actions/setup-python@v5
+        if: steps.backup.outputs.skip != 'true'
         with:
           python-version: '3.12'
-      - run: python -m pip install --disable-pip-version-check google-auth requests
+      - if: steps.backup.outputs.skip != 'true'
+        run: python -m pip install --disable-pip-version-check google-auth requests
       - name: Собрать памятку
+        if: steps.backup.outputs.skip != 'true'
         env:
           GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON: ${{ secrets.GOOGLE_SHEETS_SERVICE_ACCOUNT_JSON }}
         run: python scripts/sync_banks.py --write
       - name: Проверить доступ к GitHub Pages
+        if: steps.backup.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type
       - name: Обновить данные и пересобрать GitHub Pages
-        if: github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.publish == true)
+        if: steps.backup.outputs.skip != 'true' && github.ref == 'refs/heads/main' && (github.event_name != 'workflow_dispatch' || inputs.publish == true)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
