@@ -174,6 +174,7 @@ def main():
     parser.add_argument('--write',action='store_true')
     args=parser.parse_args()
     schema=json.loads((ROOT/'scripts/memo-schema.json').read_text())
+    print('Начало проверки обеих таблиц (UTC):', datetime.now(timezone.utc).isoformat(timespec='seconds'))
     controls,sheets=read_inputs(schema)
     memo=generate(schema,controls,sheets)
     path=ROOT/'memo-data.js'
